@@ -29,6 +29,12 @@ def apply_latest_outcome(session: Session, member: Member) -> None:
         member.last_contact_outcome = latest.outcome
 
 
+def _keep_death(member: Member, reported: date | None) -> None:
+    """A reported death is never undone by another row; the earliest date wins so load order doesn't matter."""
+    if reported is not None and (member.deceased_date is None or reported < member.deceased_date):
+        member.deceased_date = reported
+
+
 def _page_file(data_dir: Path, next_page: str | None) -> Path | None:
     """Map the API's `next_page` link (/v1/members?page=2) to its export file."""
     match = re.search(r"page=(\d+)", next_page or "")
@@ -71,10 +77,13 @@ def _merge_member_row(session: Session, run: IngestRun, row: dict, snapshot: dat
         member = Member(tenant_id=tenant_id, member_key=rec.member_key)
         session.add(member)
     elif not wins(rec.event_at, digest, as_utc(member.event_at), member.winning_hash):
+        _keep_death(member, rec.fields["deceased_date"])
         run.golden_kept += 1  # late/out-of-order row with an older event time: kept in raw_records only
         return
+    reported_death = member.deceased_date
     for name, value in rec.fields.items():
         setattr(member, name, value)
+    _keep_death(member, reported_death)
     member.event_at, member.winning_source, member.winning_hash = rec.event_at, rec.source, digest
     apply_latest_outcome(session, member)  # an outcome we recorded may be newer than the source's
     run.golden_changed += 1

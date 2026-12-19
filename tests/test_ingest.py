@@ -94,3 +94,14 @@ def test_same_key_in_two_tenants_stays_separate(session, tmp_path):
     run = ingest_members(session, "t2", pages, now=NOW)
     assert run.rows_new == 1  # not a duplicate of tenant t1's row
     assert session.scalar(select(func.count()).select_from(Member)) == 2
+
+
+def test_reported_death_is_never_undone_by_a_newer_row(session, tmp_path):
+    died = member_row(contact="2026-09-01T10:00:00Z", deceased_date="2026-11-16")
+    newer = member_row(contact="2026-11-01T10:00:00Z", deceased_date=None)
+    ingest_members(session, "t1", write_pages(tmp_path, [died, newer]), now=NOW)
+    ingest_members(session, "t2", write_pages(tmp_path, [newer, died]), now=NOW)
+    for tenant in ("t1", "t2"):
+        member = session.get(Member, (tenant, "SYN-M-000001"))
+        assert str(member.deceased_date) == "2026-11-16"
+        assert member.last_contact_at.strftime("%m-%d") == "11-01"  # other fields still follow the newest row
