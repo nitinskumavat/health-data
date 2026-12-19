@@ -50,7 +50,7 @@ uv run pytest
 | `POST /members/{member_key}/outcomes` | Save the result of a call, e.g. `{"outcome": "voicemail"}` |
 | `GET /admin/status` | Load history, record counts and rejected rows |
 | `GET /admin/rejected` | The rejected rows themselves |
-| `POST /admin/ingest` | Load the export again |
+| `POST /admin/ingest` | Load the export again (only for the organisation it belongs to) |
 | `GET /health`, `GET /ready` | Is the service up, and can it reach the database |
 
 Every request except the health checks needs an `X-API-Key` header. Each key belongs to one
@@ -63,7 +63,8 @@ organisation, so you can only ever see that organisation's members.
   different people's records is worse than leaving a duplicate.
 - When rows for the same person disagree, the one with the most recent `last_contact_at` wins,
   no matter which arrived first. Times are converted to UTC before comparing. The older rows
-  are kept, so nothing is lost.
+  are kept, so nothing is lost. The one exception is a reported death: once any row reports
+  one, a newer row can't undo it.
 - A row dated after the export date (11 December 2026) can't be right, so it's set aside for
   review.
 - Opt-out values `Y`, `yes`, `TRUE` and `1` mean the member opted out. `N`, `no`, `0` and
