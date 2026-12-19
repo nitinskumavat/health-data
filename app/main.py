@@ -218,6 +218,8 @@ def record_outcome(member_key: str, body: OutcomeIn, db: DB, tenant: Tenant):
 
 @app.post("/admin/ingest")
 def trigger_ingest(tenant: Tenant):
+    if tenant != config.SEED_TENANT:  # the export files belong to one tenant; never load them into another
+        raise HTTPException(403, "no export is configured for this tenant")
     return [{"run_id": r.id, "feed": r.feed, "status": r.status} for r in run_ingest(tenant)]
 
 

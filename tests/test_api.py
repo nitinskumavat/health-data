@@ -14,7 +14,8 @@ B = {"X-API-Key": "key-b"}
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr("app.config.SEED_TENANT", "tenant_a")  # the export belongs to tenant A
     with SessionLocal() as s:
         ingest_members(s, "tenant_a")
         ingest_claims(s, "tenant_a")
@@ -115,3 +116,9 @@ def test_logs_contain_no_member_data(client, caplog):
     assert {"request", "outcome_recorded", "ingest_finished"} <= {json.loads(line)["event"] for line in lines}
     text = "\n".join(lines)
     assert "SYN-M-914071" not in text and "Gloria" not in text and "555-0185" not in text
+
+
+def test_other_tenant_cannot_load_the_export(client):
+    assert client.post("/admin/ingest", headers=B).status_code == 403
+    assert client.get("/members", headers=B).json()["total"] == 0
+    assert client.post("/admin/ingest", headers=A).status_code == 200
