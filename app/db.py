@@ -18,9 +18,3 @@ def make_engine(url: str):
 
 engine = make_engine(config.DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
-
-
-def init_db(bind=None) -> None:
-    from app import models  # noqa: F401  (register tables)
-
-    Base.metadata.create_all(bind or engine)

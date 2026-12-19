@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app import config
-from app.db import SessionLocal, init_db
+from app.db import SessionLocal
 from app.ingest import apply_latest_outcome, ingest_claims, ingest_members
 from app.logs import setup_logging
 from app.models import Claim, IngestRun, Member, Outcome, Quarantine, RawRecord
@@ -28,8 +28,7 @@ def run_ingest(tenant_id: str) -> list[IngestRun]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    setup_logging()
-    init_db()
+    setup_logging()  # tables are created by `alembic upgrade head` before the app starts
     if config.SEED_TENANT:
         try:
             run_ingest(config.SEED_TENANT)  # idempotent: safe on every boot
