@@ -19,8 +19,9 @@ docker compose up --build
 ```
 
 That starts a Postgres database and the service on http://localhost:8000. When the service
-starts, it sets up the database tables and loads the files in `data/`. Running it again is
-safe: rows it has already seen are skipped, so nothing is counted twice.
+starts, it sets up the database tables and loads the files in `data/` (the v1 pages first, then
+the v2 pages). Running it again is safe: rows it has already seen are skipped, so nothing is
+counted twice. To stop loading v2 files, set `ACCEPT_V2=false`.
 
 A few requests to try:
 
@@ -48,7 +49,7 @@ uv run pytest
 | `GET /members?care_manager=...&gap=CBP` | Members for a care manager, optionally with an open gap |
 | `GET /worklist?care_manager=...` | Who to call, in order, and who was left out and why |
 | `POST /members/{member_key}/outcomes` | Save the result of a call, e.g. `{"outcome": "voicemail"}` |
-| `GET /admin/status` | Load history, record counts and rejected rows |
+| `GET /admin/status` | Load history, record counts, rejected rows, and records that need a person to check them |
 | `GET /admin/rejected` | The rejected rows themselves |
 | `POST /admin/ingest` | Load the export again (only for the organisation it belongs to) |
 | `GET /health`, `GET /ready` | Is the service up, and can it reach the database |
@@ -61,12 +62,24 @@ organisation, so you can only ever see that organisation's members.
 - Two rows are the same person if they have the same `member_key`. Rows with a missing or
   badly formed key are set aside for review instead of being merged, because joining two
   different people's records is worse than leaving a duplicate.
-- When rows for the same person disagree, the one with the most recent `last_contact_at` wins,
-  no matter which arrived first. Times are converted to UTC before comparing. The older rows
-  are kept, so nothing is lost. The one exception is a reported death: once any row reports
-  one, a newer row can't undo it.
-- A row dated after the export date (11 December 2026) can't be right, so it's set aside for
-  review.
+- When rows for the same person disagree, the most up-to-date row wins, no matter which arrived
+  first. For a v2 row that's its `source_updated_at`; for a v1 row it's the end of the export
+  day (11 December 2026). If two rows are equally recent, the later `last_contact_at` wins.
+  Times are converted to UTC before comparing. Every row is kept, so nothing is lost.
+- Two things never go backwards. Once any row reports a death, a newer row can't undo it (the
+  earliest date is kept). And the last contact always shows the most recent real call, even if
+  the winning row has no contact or an older one.
+- A row dated after its export date can't be right, so it's set aside for review. v2 has no
+  export date, so v2 rows are checked against the current time, and a v2 row with no
+  `source_updated_at` is set aside too.
+- Atlasyn's v2 format is translated into the v1 fields, so both go through the same checks and
+  the same merge. In v2, consent says whether we may call: `granted` means yes, `revoked` means
+  no, and anything else counts as unknown, so we don't call. Only gaps marked `open` count. v2
+  doesn't send sex or birth year, so a v2 row leaves those as they were.
+- If the same `member_key` comes with a different name, the rows are still merged (the key is
+  what identifies a person), but the member is listed in `/admin/status` for someone to check.
+- A member with no care manager is kept and can be looked up, but isn't on anyone's call list.
+  `/admin/status` counts them so someone can assign one.
 - Opt-out values `Y`, `yes`, `TRUE` and `1` mean the member opted out. `N`, `no`, `0` and
   `false` mean they didn't. If the value is blank, we don't know, so we don't call them.
 - Members who have died, opted out, or have an unknown opt-out are kept off the call list. They
@@ -82,7 +95,7 @@ organisation, so you can only ever see that organisation's members.
 
 ## Problems found in the data
 
-- The export has 112 members, not the plan's 50,000. Every one of them has an open gap, so this
+- The v1 export has 112 members, not the plan's 50,000. Every one of them has an open gap, so this
   is the outreach list, not the full membership.
 - Two members have a last contact date of 20 December 2026, after the export was taken. Both
   are set aside for review.
@@ -96,11 +109,22 @@ organisation, so you can only ever see that organisation's members.
   tell people apart.
 - None of the four claims is a blood pressure reading or an eye exam, so none of them would
   close a gap anyway.
-- No member appears twice in the export, so the merging is tested with made-up test data and by
-  loading the same export twice.
+- No member appears twice in the v1 export. The v2 sample has five members, four of which are
+  also in v1. The merging is tested with those, with made-up test data, and by loading
+  everything twice.
+- Every member that's in both v1 and v2 has a completely different name in each, e.g.
+  `SYN-M-040229` is Patricia Nwosu in v1 and Tomas Reyes in v2. Three are flagged for review
+  (the fourth's v1 row had been set aside, so there was no name to compare against).
+- `SYN-M-040229` is "not opted out" in v1 but `revoked` in the newer v2 row, so they're now off
+  the call list.
+- `SYN-M-204222` has two different death dates: 10 November in v1 and 30 September in v2.
+- v2 uses `left_voicemail` where v1 uses `voicemail`, although the changelog says outcome values
+  didn't change. It's stored as `voicemail`.
+- One new v2 member, `SYN-M-990017`, has no care manager.
 
-In the end: 110 member records, 2 rows set aside, 83 members to call, and 27 left off the list
-(3 deceased, 10 opted out, 14 with unknown opt-out).
+In the end: 112 member records, 2 rows set aside, 84 members who can be called (one of them has
+no care manager yet), and 28 left off the list (3 deceased, 11 opted out, 14 with unknown
+opt-out).
 
 ## What I cut
 
