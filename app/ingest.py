@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import config
 from app.models import Claim, IngestRun, Member, Outcome, Quarantine, RawRecord
-from app.normalize import Rejected, as_utc, content_hash, normalize_member, parse_date, wins
+from app.normalize import Rejected, as_utc, content_hash, merge_rank, normalize_member, parse_date
 
 log = logging.getLogger("ingest")
 
@@ -21,12 +21,15 @@ def apply_latest_outcome(session: Session, member: Member) -> None:
         select(Outcome).where(Outcome.tenant_id == member.tenant_id, Outcome.member_key == member.member_key)
         .order_by(Outcome.contacted_at.desc(), Outcome.id.desc()).limit(1)
     ).first()
-    if latest is None:
-        return
-    current = as_utc(member.last_contact_at)
-    if current is None or as_utc(latest.contacted_at) > current:
-        member.last_contact_at = as_utc(latest.contacted_at)
-        member.last_contact_outcome = latest.outcome
+    if latest is not None:
+        _keep_latest_contact(member, latest.contacted_at, latest.outcome)
+
+
+def _keep_latest_contact(member: Member, at: datetime | None, outcome: str | None) -> None:
+    """Last contact never moves backwards or to blank, whichever row or outcome it came from."""
+    at = as_utc(at)
+    if at is not None and (member.last_contact_at is None or at > as_utc(member.last_contact_at)):
+        member.last_contact_at, member.last_contact_outcome = at, outcome
 
 
 def _keep_death(member: Member, reported: date | None) -> None:
@@ -69,22 +72,27 @@ def _merge_member_row(session: Session, run: IngestRun, row: dict, snapshot: dat
         return
 
     session.add(RawRecord(tenant_id=tenant_id, source=rec.source, member_key=rec.member_key, content_hash=digest,
-                          event_at=rec.event_at, payload=row, ingest_run_id=run.id))
+                          event_at=rec.event_at, as_of=rec.as_of, schema_version=rec.schema_version,
+                          payload=row, ingest_run_id=run.id))
     run.rows_new += 1
 
     member = session.get(Member, (tenant_id, rec.member_key), with_for_update=True)
     if member is None:
         member = Member(tenant_id=tenant_id, member_key=rec.member_key)
         session.add(member)
-    elif not wins(rec.event_at, digest, as_utc(member.event_at), member.winning_hash):
+    elif merge_rank(rec.as_of, rec.event_at, digest) < merge_rank(
+            as_utc(member.as_of), as_utc(member.event_at), member.winning_hash):
         _keep_death(member, rec.fields["deceased_date"])
-        run.golden_kept += 1  # late/out-of-order row with an older event time: kept in raw_records only
+        _keep_latest_contact(member, rec.event_at, rec.fields["last_contact_outcome"])
+        run.golden_kept += 1  # older row: kept in raw_records; only death and last contact can carry over
         return
-    reported_death = member.deceased_date
+    reported_death, prior_contact = member.deceased_date, (member.last_contact_at, member.last_contact_outcome)
     for name, value in rec.fields.items():
         setattr(member, name, value)
     _keep_death(member, reported_death)
-    member.event_at, member.winning_source, member.winning_hash = rec.event_at, rec.source, digest
+    _keep_latest_contact(member, *prior_contact)
+    member.event_at, member.as_of, member.schema_version = rec.event_at, rec.as_of, rec.schema_version
+    member.winning_source, member.winning_hash = rec.source, digest
     apply_latest_outcome(session, member)  # an outcome we recorded may be newer than the source's
     run.golden_changed += 1
 

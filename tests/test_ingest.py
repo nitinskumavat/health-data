@@ -20,11 +20,12 @@ def snapshot(session):
     }
 
 
-def write_pages(tmp_path, *pages):
+def write_pages(tmp_path, *pages, snapshots=None):
     for i, rows in enumerate(pages, start=1):
         nxt = f"/v1/members?page={i + 1}" if i < len(pages) else None
+        snapshot = snapshots[i - 1] if snapshots else "2026-12-11"
         (tmp_path / f"members_page_{i}.json").write_text(json.dumps(
-            {"snapshot_date": "2026-12-11", "page": i, "next_page": nxt, "data": rows}))
+            {"snapshot_date": snapshot, "page": i, "next_page": nxt, "data": rows}))
     return tmp_path
 
 
@@ -105,3 +106,14 @@ def test_reported_death_is_never_undone_by_a_newer_row(session, tmp_path):
         member = session.get(Member, (tenant, "SYN-M-000001"))
         assert str(member.deceased_date) == "2026-11-16"
         assert member.last_contact_at.strftime("%m-%d") == "11-01"  # other fields still follow the newest row
+
+
+def test_newer_export_wins_but_a_blank_last_contact_never_erases_a_real_one(session, tmp_path):
+    called = member_row(contact="2026-09-06T20:00:00Z", risk_score=1.0, last_contact_outcome="reached")
+    newer_blank = member_row(contact=None, risk_score=4.0, last_contact_outcome=None)
+    for tenant, order in (("t1", [[called], [newer_blank]]), ("t2", [[newer_blank], [called]])):
+        snapshots = ["2026-12-11", "2026-12-15"] if tenant == "t1" else ["2026-12-15", "2026-12-11"]
+        ingest_members(session, tenant, write_pages(tmp_path, *order, snapshots=snapshots), now=NOW)
+        member = session.get(Member, (tenant, "SYN-M-000001"))
+        assert member.risk_score == 4.0  # the newer export wins
+        assert member.last_contact_at.strftime("%m-%d") == "09-06" and member.last_contact_outcome == "reached"

@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from app.normalize import Rejected, normalize_member, normalize_opt_out, parse_timestamp, phone_is_valid, wins
+from app.normalize import Rejected, merge_rank, normalize_member, normalize_opt_out, parse_timestamp, phone_is_valid
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 SNAPSHOT = date(2026, 12, 11)
@@ -59,12 +59,14 @@ def test_event_after_snapshot_is_future_dated():
     normalize_member(row(last_contact_at="2026-12-11T23:59:00Z"), "atlasyn", SNAPSHOT, NOW)
 
 
-def test_wins_newest_event_time_and_is_order_independent():
-    old, new = parse_timestamp("2026-09-01T00:00:00Z"), parse_timestamp("2026-10-01T00:00:00Z")
-    assert wins(new, "a", old, "b") and not wins(old, "b", new, "a")
-    assert wins(old, "a", None, "b")  # null event time counts as oldest
-    # Equal times: exactly one side wins regardless of which arrived first.
-    assert wins(new, "b", new, "a") != wins(new, "a", new, "b")
+def test_merge_rank_prefers_later_as_of_then_later_contact():
+    early, late = parse_timestamp("2026-09-01T00:00:00Z"), parse_timestamp("2026-10-01T00:00:00Z")
+    assert merge_rank(late, early, "a") > merge_rank(early, late, "b")  # as-of date decides first
+    assert merge_rank(early, late, "a") > merge_rank(early, early, "b")  # same as-of: later contact wins
+    assert merge_rank(early, early, "a") > merge_rank(early, None, "b")  # no contact counts as oldest
+    # Everything equal: exactly one side wins regardless of arrival order.
+    assert (merge_rank(late, late, "b") > merge_rank(late, late, "a")) != (
+        merge_rank(late, late, "a") > merge_rank(late, late, "b"))
 
 
 @pytest.mark.parametrize("phone,ok", [("(313) 555-0185", True), ("(313) 555-01", False), ("5550100", False),

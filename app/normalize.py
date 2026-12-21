@@ -23,8 +23,10 @@ class MemberRow:
     member_key: str
     source: str
     content_hash: str
-    event_at: datetime | None
+    event_at: datetime | None  # last contact
+    as_of: datetime | None  # when the source says this row was true
     fields: dict  # columns for the golden record
+    schema_version: str = "1"
 
 
 def content_hash(row: dict) -> str:
@@ -77,12 +79,13 @@ def phone_is_valid(value) -> bool:
     return len(digits) == 10 and digits != "0" * 10
 
 
+def end_of_day(day: date | None) -> datetime | None:
+    return datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone.utc) if day else None
+
+
 def future_cutoff(snapshot_date: date | None, now: datetime) -> datetime:
     """Event times after the export's snapshot day (or after now) cannot be real yet."""
-    if snapshot_date is None:
-        return now
-    end_of_snapshot = datetime.combine(snapshot_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
-    return min(now, end_of_snapshot)
+    return min(now, end_of_day(snapshot_date) or now)
 
 
 def normalize_member(row: dict, default_source: str, snapshot_date: date | None, now: datetime) -> MemberRow:
@@ -113,6 +116,7 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
         source=str(row.get("source") or default_source),
         content_hash=content_hash(row),
         event_at=event_at,
+        as_of=end_of_day(snapshot_date),  # a v1 row is true as of the end of its export day
         fields={
             "first_name": row.get("first_name"),
             "last_name": row.get("last_name"),
@@ -135,7 +139,9 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
     )
 
 
-def wins(incoming_at: datetime | None, incoming_hash: str, current_at: datetime | None, current_hash: str) -> bool:
-    """Newest event time wins; null = oldest; ties broken by hash so load order never matters."""
-    floor = datetime.min.replace(tzinfo=timezone.utc)
-    return (incoming_at or floor, incoming_hash) > (current_at or floor, current_hash)
+_FLOOR = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def merge_rank(as_of: datetime | None, event_at: datetime | None, digest: str) -> tuple:
+    """Later as-of date wins; then later last contact; then hash, so load order never matters. Null = oldest."""
+    return (as_of or _FLOOR, event_at or _FLOOR, digest)
