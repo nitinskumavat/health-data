@@ -100,10 +100,10 @@ def test_outcome_validation(client):
 
 def test_admin_status(client):
     body = client.get("/admin/status", headers=A).json()
-    assert body["counts"]["golden_members"] == 110
+    assert body["counts"]["golden_members"] == 112  # 110 from v1, plus 676397 and 990017 from v2
     assert body["counts"]["rejected_rows"] == 2
     assert body["rejected_by_reason"] == {"future_dated": 2}
-    assert {r["feed"] for r in body["ingest_runs"]} == {"members", "claims"}
+    assert {r["feed"] for r in body["ingest_runs"]} == {"members", "members_v2", "claims"}
     assert len(client.get("/admin/rejected", headers=A).json()) == 2
 
 

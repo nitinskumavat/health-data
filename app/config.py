@@ -22,4 +22,5 @@ DATABASE_URL = _database_url()
 API_KEYS = _api_keys()
 SEED_TENANT = os.getenv("SEED_TENANT", "palmetto")  # empty string disables startup ingest
 DATA_DIR = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
+ACCEPT_V2 = os.getenv("ACCEPT_V2", "true").strip().lower() in ("1", "true", "yes")  # false: ignore v2 files
 DEFAULT_SOURCE = "atlasyn"  # used when a row carries no `source` field

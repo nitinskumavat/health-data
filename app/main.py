@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app import config
 from app.db import SessionLocal
-from app.ingest import apply_latest_outcome, ingest_claims, ingest_members
+from app.ingest import apply_latest_outcome, ingest_claims, ingest_members, ingest_members_v2
 from app.logs import setup_logging
 from app.models import Claim, IngestRun, Member, Outcome, Quarantine, RawRecord
 from app.normalize import as_utc
@@ -23,7 +23,10 @@ log = logging.getLogger("api")
 
 def run_ingest(tenant_id: str) -> list[IngestRun]:
     with SessionLocal() as session:
-        return [ingest_members(session, tenant_id), ingest_claims(session, tenant_id)]
+        runs = [ingest_members(session, tenant_id)]
+        if config.ACCEPT_V2:
+            runs.append(ingest_members_v2(session, tenant_id))
+        return runs + [ingest_claims(session, tenant_id)]
 
 
 @asynccontextmanager

@@ -41,17 +41,50 @@ def as_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def parse_timestamp(value) -> datetime | None:
+def parse_timestamp(value, field: str = "last_contact_at") -> datetime | None:
     """ISO-8601 with an explicit offset ('Z', '-05:00', ...) -> aware UTC datetime."""
     if value in (None, ""):
         return None
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
-        raise Rejected("bad_timestamp", "last_contact_at is not ISO-8601")
+        raise Rejected("bad_timestamp", f"{field} is not ISO-8601")
     if dt.tzinfo is None:
-        raise Rejected("bad_timestamp", "last_contact_at has no UTC offset")
+        raise Rejected("bad_timestamp", f"{field} has no UTC offset")
     return dt.astimezone(timezone.utc)
+
+
+# Atlasyn v2 consent says whether we MAY contact; v1 says whether the member opted OUT.
+V2_CONSENT_AS_V1_OPT_OUT = {"granted": "N", "revoked": "Y", "unknown": ""}
+OUTCOME_ALIASES = {"left_voicemail": "voicemail"}  # v2 spelling seen in the overlap export
+
+
+def from_v2(row: dict) -> dict:
+    """Map a v2 record onto v1 field names (atlasyn_v2_changelog), so both versions share one merge path."""
+    def get(*path):
+        value = row
+        for step in path:
+            value = value.get(step) if isinstance(value, dict) else None
+        return value
+
+    gaps = get("gaps") or []
+    if not isinstance(gaps, list) or not all(isinstance(g, dict) for g in gaps):
+        raise Rejected("bad_open_gaps", "gaps is not a list of {measure, status}")
+    return {
+        "member_key": row.get("member_id"),
+        "source": row.get("source"),
+        "first_name": get("name", "given"),
+        "last_name": get("name", "family"),
+        "phone": get("contact", "phone"),
+        "preferred_language": get("contact", "language"),
+        "care_manager": get("assignment", "care_manager"),
+        "risk_score": get("risk", "score"),
+        "open_gaps": [g.get("measure") for g in gaps if g.get("status") == "open"],
+        "last_contact_at": get("last_contact", "at"),
+        "last_contact_outcome": get("last_contact", "outcome"),
+        "outreach_opt_out": V2_CONSENT_AS_V1_OPT_OUT.get(get("consent", "outreach", "status"), ""),
+        "deceased_date": get("vital_status", "deceased_on"),
+    }
 
 
 def parse_date(value, field: str) -> date | None:
@@ -89,7 +122,17 @@ def future_cutoff(snapshot_date: date | None, now: datetime) -> datetime:
 
 
 def normalize_member(row: dict, default_source: str, snapshot_date: date | None, now: datetime) -> MemberRow:
-    """Return a MemberRow, or raise Rejected(reason) for quarantine."""
+    """Return a MemberRow, or raise Rejected(reason) for quarantine. Accepts v1 and v2 records."""
+    digest = content_hash(row)  # of the row exactly as received
+    schema_version = "2" if str(row.get("schema_version")) == "2" else "1"
+    if schema_version == "2":
+        as_of = parse_timestamp(row.get("source_updated_at"), "source_updated_at")
+        if as_of is not None and as_of >= future_cutoff(snapshot_date, now):
+            raise Rejected("future_dated", "source_updated_at is in the future")
+        row = from_v2(row)
+    else:
+        as_of = end_of_day(snapshot_date)  # a v1 row is true as of the end of its export day
+
     key = row.get("member_key")
     if not isinstance(key, str) or not key.strip():
         raise Rejected("missing_key")
@@ -114,9 +157,10 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
     return MemberRow(
         member_key=key,
         source=str(row.get("source") or default_source),
-        content_hash=content_hash(row),
+        content_hash=digest,
         event_at=event_at,
-        as_of=end_of_day(snapshot_date),  # a v1 row is true as of the end of its export day
+        as_of=as_of,
+        schema_version=schema_version,
         fields={
             "first_name": row.get("first_name"),
             "last_name": row.get("last_name"),
@@ -131,7 +175,8 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
             "gap_cbp": "CBP" in gaps,
             "gap_eed": "EED" in gaps,
             "last_contact_at": event_at,
-            "last_contact_outcome": row.get("last_contact_outcome"),
+            "last_contact_outcome": OUTCOME_ALIASES.get(row.get("last_contact_outcome"),
+                                                        row.get("last_contact_outcome")),
             "opt_out_status": normalize_opt_out(opt_out_raw),
             "opt_out_raw": None if opt_out_raw is None else str(opt_out_raw)[:16],
             "deceased_date": parse_date(row.get("deceased_date"), "deceased_date"),

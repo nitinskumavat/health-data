@@ -159,6 +159,22 @@ def ingest_members(session: Session, tenant_id: str, data_dir: Path = config.DAT
     return _run(session, tenant_id, "members", pages)
 
 
+def ingest_members_v2(session: Session, tenant_id: str, data_dir: Path = config.DATA_DIR,
+                      now: datetime | None = None) -> IngestRun:
+    """Atlasyn v2 export: members_v2_page_N.json with `records` and `total_pages`, no snapshot date."""
+    now = now or datetime.now(timezone.utc)
+
+    def pages(run: IngestRun):
+        number, total = 1, 1
+        while number <= total and (path := data_dir / f"members_v2_page_{number}.json").exists():
+            page = json.loads(path.read_text())
+            total = int(page.get("total_pages") or 1)
+            yield page.get("records", []), lambda row: _merge_member_row(session, run, row, None, now)
+            number += 1
+
+    return _run(session, tenant_id, "members_v2", pages)
+
+
 def ingest_claims(session: Session, tenant_id: str, data_dir: Path = config.DATA_DIR) -> IngestRun:
     def pages(run: IngestRun):
         page = json.loads((data_dir / "recent_claims.json").read_text())
