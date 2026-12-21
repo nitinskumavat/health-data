@@ -109,3 +109,11 @@ def test_worklist_after_v2(session):
         gomez = client.get("/worklist", params={"care_manager": "Gomez L."}, headers={"X-API-Key": "key-a"}).json()
     assert {e["member_key"]: e["reason"] for e in dube["excluded"]}["SYN-M-040229"] == "opted_out"
     assert "SYN-M-676397" in {i["member_key"] for i in gomez["items"]}
+
+
+def test_name_mismatches_and_missing_care_manager_are_reported(session):
+    ingest_all(session, "tenant_a")
+    with TestClient(app) as client:
+        status = client.get("/admin/status", headers={"X-API-Key": "key-a"}).json()
+    assert status["name_mismatches_for_review"] == ["SYN-M-040229", "SYN-M-204222", "SYN-M-972205"]
+    assert status["counts"]["members_without_care_manager"] == 1  # SYN-M-990017

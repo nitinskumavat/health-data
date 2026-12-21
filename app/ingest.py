@@ -32,6 +32,13 @@ def _keep_latest_contact(member: Member, at: datetime | None, outcome: str | Non
         member.last_contact_at, member.last_contact_outcome = at, outcome
 
 
+def _names_differ(member: Member, fields: dict) -> bool:
+    def name(first, last):
+        return " ".join(filter(None, [first, last])).casefold().strip()
+    ours, theirs = name(member.first_name, member.last_name), name(fields["first_name"], fields["last_name"])
+    return bool(ours and theirs and ours != theirs)
+
+
 def _keep_death(member: Member, reported: date | None) -> None:
     """A reported death is never undone by another row; the earliest date wins so load order doesn't matter."""
     if reported is not None and (member.deceased_date is None or reported < member.deceased_date):
@@ -77,6 +84,8 @@ def _merge_member_row(session: Session, run: IngestRun, row: dict, snapshot: dat
     run.rows_new += 1
 
     member = session.get(Member, (tenant_id, rec.member_key), with_for_update=True)
+    if member is not None and _names_differ(member, rec.fields):
+        member.name_mismatch = True  # merged by key as agreed; listed in /admin/status for review
     if member is None:
         member = Member(tenant_id=tenant_id, member_key=rec.member_key)
         session.add(member)

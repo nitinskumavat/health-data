@@ -247,7 +247,9 @@ def admin_status(db: DB, tenant: Tenant):
             "outcomes": count(Outcome),
             "members_with_open_cbp_or_eed": sum(1 for m in members if worklist_gaps(m)),
             "excluded_from_worklist": len(excluded),
+            "members_without_care_manager": sum(1 for m in members if not m.care_manager),
         },
+        "name_mismatches_for_review": sorted(m.member_key for m in members if m.name_mismatch),
         "rejected_by_reason": dict(by_reason),
         "excluded_by_reason": Counter(reason for _, reason in excluded),
         "ingest_runs": [{
