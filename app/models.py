@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql.expression import false as sa_false
 
 from app.db import Base
 
@@ -40,6 +41,8 @@ class RawRecord(Base):
     member_key: Mapped[str] = mapped_column(String(64))
     content_hash: Mapped[str] = mapped_column(String(64))
     event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    as_of: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when the source says this row was true
+    schema_version: Mapped[str] = mapped_column(String(4), default="1", server_default="1")
     payload: Mapped[dict] = mapped_column(JSON)
     ingest_run_id: Mapped[int] = mapped_column(ForeignKey("ingest_runs.id"))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -90,6 +93,10 @@ class Member(Base):
     deceased_date: Mapped[date | None] = mapped_column(Date)
     # Merge bookkeeping: which source row currently wins.
     event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    as_of: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    schema_version: Mapped[str] = mapped_column(String(4), default="1", server_default="1")
+    # Same member_key arrived with a different name: merged as agreed, but listed for review.
+    name_mismatch: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
     winning_source: Mapped[str] = mapped_column(String(64))
     winning_hash: Mapped[str] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
