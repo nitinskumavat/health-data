@@ -54,8 +54,9 @@ def parse_timestamp(value, field: str = "last_contact_at") -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-# Atlasyn v2 consent says whether we MAY contact; v1 says whether the member opted OUT.
-V2_CONSENT_AS_V1_OPT_OUT = {"granted": "N", "revoked": "Y", "unknown": ""}
+# Atlasyn v2 consent says whether we MAY contact; anything but granted/revoked is unknown (= do not contact).
+V2_CONSENT = {"granted": "not_opted_out", "revoked": "opted_out"}
+V1_ONLY_FIELDS = ("sex", "birth_year")  # not in v2: a v2 row leaves them as they were
 OUTCOME_ALIASES = {"left_voicemail": "voicemail"}  # v2 spelling seen in the overlap export
 
 
@@ -82,7 +83,7 @@ def from_v2(row: dict) -> dict:
         "open_gaps": [g.get("measure") for g in gaps if g.get("status") == "open"],
         "last_contact_at": get("last_contact", "at"),
         "last_contact_outcome": get("last_contact", "outcome"),
-        "outreach_opt_out": V2_CONSENT_AS_V1_OPT_OUT.get(get("consent", "outreach", "status"), ""),
+        "outreach_opt_out": get("consent", "outreach", "status"),
         "deceased_date": get("vital_status", "deceased_on"),
     }
 
@@ -127,7 +128,9 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
     schema_version = "2" if str(row.get("schema_version")) == "2" else "1"
     if schema_version == "2":
         as_of = parse_timestamp(row.get("source_updated_at"), "source_updated_at")
-        if as_of is not None and as_of >= future_cutoff(snapshot_date, now):
+        if as_of is None:
+            raise Rejected("missing_as_of", "v2 record has no source_updated_at")
+        if as_of >= future_cutoff(snapshot_date, now):
             raise Rejected("future_dated", "source_updated_at is in the future")
         row = from_v2(row)
     else:
@@ -154,6 +157,31 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
         raise Rejected("bad_risk_score")
 
     opt_out_raw = row.get("outreach_opt_out")
+    opt_out_status = (V2_CONSENT.get(opt_out_raw, "unknown") if schema_version == "2"
+                      else normalize_opt_out(opt_out_raw))
+    fields = {
+        "first_name": row.get("first_name"),
+        "last_name": row.get("last_name"),
+        "sex": row.get("sex"),
+        "birth_year": row.get("birth_year"),
+        "preferred_language": row.get("preferred_language"),
+        "phone": row.get("phone"),
+        "phone_valid": phone_is_valid(row.get("phone")),
+        "care_manager": (row.get("care_manager") or "").strip() or None,
+        "risk_score": float(risk) if risk is not None else None,
+        "open_gaps": gaps,
+        "gap_cbp": "CBP" in gaps,
+        "gap_eed": "EED" in gaps,
+        "last_contact_at": event_at,
+        "last_contact_outcome": OUTCOME_ALIASES.get(row.get("last_contact_outcome"),
+                                                    row.get("last_contact_outcome")),
+        "opt_out_status": opt_out_status,
+        "opt_out_raw": None if opt_out_raw is None else str(opt_out_raw)[:16],
+        "deceased_date": parse_date(row.get("deceased_date"), "deceased_date"),
+    }
+    if schema_version == "2":
+        for name in V1_ONLY_FIELDS:
+            del fields[name]
     return MemberRow(
         member_key=key,
         source=str(row.get("source") or default_source),
@@ -161,26 +189,7 @@ def normalize_member(row: dict, default_source: str, snapshot_date: date | None,
         event_at=event_at,
         as_of=as_of,
         schema_version=schema_version,
-        fields={
-            "first_name": row.get("first_name"),
-            "last_name": row.get("last_name"),
-            "sex": row.get("sex"),
-            "birth_year": row.get("birth_year"),
-            "preferred_language": row.get("preferred_language"),
-            "phone": row.get("phone"),
-            "phone_valid": phone_is_valid(row.get("phone")),
-            "care_manager": (row.get("care_manager") or "").strip() or None,
-            "risk_score": float(risk) if risk is not None else None,
-            "open_gaps": gaps,
-            "gap_cbp": "CBP" in gaps,
-            "gap_eed": "EED" in gaps,
-            "last_contact_at": event_at,
-            "last_contact_outcome": OUTCOME_ALIASES.get(row.get("last_contact_outcome"),
-                                                        row.get("last_contact_outcome")),
-            "opt_out_status": normalize_opt_out(opt_out_raw),
-            "opt_out_raw": None if opt_out_raw is None else str(opt_out_raw)[:16],
-            "deceased_date": parse_date(row.get("deceased_date"), "deceased_date"),
-        },
+        fields=fields,
     )
 
 

@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.ingest import ingest_claims, ingest_members, ingest_members_v2
 from app.main import app
 from app.models import Member, RawRecord
-from app.normalize import normalize_member
+from app.normalize import Rejected, normalize_member
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -117,3 +117,21 @@ def test_name_mismatches_and_missing_care_manager_are_reported(session):
         status = client.get("/admin/status", headers={"X-API-Key": "key-a"}).json()
     assert status["name_mismatches_for_review"] == ["SYN-M-040229", "SYN-M-204222", "SYN-M-972205"]
     assert status["counts"]["members_without_care_manager"] == 1  # SYN-M-990017
+
+
+def test_v2_row_leaves_fields_it_does_not_carry():
+    rec = normalize_member(v2(), "atlasyn", None, NOW)
+    assert "sex" not in rec.fields and "birth_year" not in rec.fields
+    assert rec.fields["opt_out_raw"] == "granted"  # stored as Atlasyn sent it
+
+
+def test_v2_sex_and_birth_year_survive_a_newer_v2_row(session):
+    ingest_all(session, "t")
+    m = session.get(Member, ("t", "SYN-M-040229"))  # v2 won for this member
+    assert (m.sex, m.birth_year) == ("M", 1957)
+
+
+def test_v2_row_without_source_updated_at_is_set_aside():
+    with pytest.raises(Rejected) as rej:
+        normalize_member(v2(source_updated_at=None), "atlasyn", None, NOW)
+    assert rej.value.reason == "missing_as_of"
